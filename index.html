@@ -133,6 +133,26 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 .crop-adjust[open] .crop-adjust-summary .chev{ transform:rotate(180deg); }
 .crop-adjust[open] .crop-adjust-summary{ border-bottom-left-radius:0; border-bottom-right-radius:0; }
 
+/* A deliberately loud, un-ignorable checklist — distinct from the muted .hint text —
+   for the one thing people reliably skip: checking the paste actually landed right. */
+.check-callout{
+  background:rgba(230,158,13,0.14); border:2px solid rgba(230,158,13,0.55);
+  border-radius:12px; padding:14px 16px; margin-top:10px;
+}
+.check-callout-title{
+  display:flex; align-items:center; gap:8px; font-weight:800; font-size:1rem;
+  color:#8a5a00; margin-bottom:8px;
+}
+.check-callout ol{ margin:0; padding-left:1.3em; font-size:.88rem; line-height:1.65; color:var(--ink); }
+.check-callout ol li{ margin-bottom:4px; }
+.check-callout ol li:last-child{ margin-bottom:0; }
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]) .check-callout{ background:rgba(255,176,32,0.14); border-color:rgba(255,176,32,0.5); }
+  :root:not([data-theme="light"]) .check-callout-title{ color:#ffb948; }
+}
+:root[data-theme="dark"] .check-callout{ background:rgba(255,176,32,0.14); border-color:rgba(255,176,32,0.5); }
+:root[data-theme="dark"] .check-callout-title{ color:#ffb948; }
+
 .confirm-row{ display:flex; gap:10px; }
 .btn-primary, .btn-secondary{
   flex:1; border-radius:10px; padding:11px; font-weight:700; font-size:.92rem; cursor:pointer; border:none;
@@ -216,7 +236,17 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 
     <p class="hint" id="stageHint"></p>
     <div class="stage-wrap"><canvas id="work"></canvas></div>
-    <p class="hint" id="stageHintBelow"></p>
+    <div class="check-callout" id="pasteCheckCallout" hidden>
+      <div class="check-callout-title">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span>必ず確認してください</span>
+      </div>
+      <ol>
+        <li>写真を<strong>拡大</strong>して、黒板が正しく切り取られているか確認する</li>
+        <li>切り取れていなければ、下の「自動検出がずれていたら、ここをタップして手動で調整」を開いて直す</li>
+        <li>直したら<strong>この写真に戻り</strong>、四隅の■をドラッグして黒板の大きさ・縦横比を調整する</li>
+      </ol>
+    </div>
 
     <div class="toolbar" id="toolsRow">
       <button type="button" id="eyedropBtn" hidden>色を拾う</button>
@@ -362,7 +392,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   const editPanel = document.getElementById('editPanel');
   const statusMsg = document.getElementById('statusMsg');
   const stageHint = document.getElementById('stageHint');
-  const stageHintBelow = document.getElementById('stageHintBelow');
+  const pasteCheckCallout = document.getElementById('pasteCheckCallout');
 
   function setStatus(msg){
     statusMsg.textContent = msg || '';
@@ -878,19 +908,18 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       stageHint.textContent = '';
       // Below the photo, not above: people read this right after pressing "この内容で
       // 貼り付けを確定" and scrolling back up to check the result, so it needs to sit
-      // right next to the photo at that moment, not up near the buttons.
-      stageHintBelow.innerHTML = pasteRect
-        ? '①写真を拡大して、黒板が正しく切り取られているか確認<br>②縦横比が崩れていたり黒板の大きさが合っていない場合は、四隅の■をドラッグして縦横比・大きさを調整'
-        : '';
+      // right next to the photo at that moment, not up near the buttons. It's a loud
+      // checklist rather than a muted hint because this is the one step people skip.
+      pasteCheckCallout.hidden = !pasteRect;
     } else if (draftRect){
       stageHint.textContent = '枠の中をドラッグで移動、枠のまわりにある四角いマーク(■)をドラッグで拡大縮小できます。';
-      stageHintBelow.textContent = '';
+      pasteCheckCallout.hidden = true;
     } else if (textMode === 'select'){
       stageHint.textContent = '直したい文字の上を指でなぞるようにドラッグして囲んでください。オレンジの枠が新しく出てきます。';
-      stageHintBelow.textContent = '';
+      pasteCheckCallout.hidden = true;
     } else {
       stageHint.textContent = '今は「表示を動かす」モードです。ドラッグすると表示位置を動かせます。直したい文字が画面に収まったら、上の「文字を選択する」ボタンを押してから文字の上をドラッグして囲んでください。';
-      stageHintBelow.textContent = '';
+      pasteCheckCallout.hidden = true;
     }
   }
 
