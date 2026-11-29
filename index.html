@@ -173,8 +173,13 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       </div>
     </div>
 
+    <div class="toolbar" id="textModeToolbar" hidden>
+      <button type="button" data-textmode="pan" class="active">表示を動かす</button>
+      <button type="button" data-textmode="select">文字を選択する</button>
+    </div>
+
     <div class="stage-wrap"><canvas id="work"></canvas></div>
-    <p class="hint" id="stageHint">オレンジの枠の中をドラッグで移動、角の■で拡大縮小。枠の外をドラッグすると表示を動かせます(2本指ピンチでも拡大縮小できます)。</p>
+    <p class="hint" id="stageHint">オレンジの枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます(2本指ピンチでも拡大縮小できます)。</p>
 
     <div class="toolbar" id="toolsRow">
       <button type="button" id="eyedropBtn" hidden>色を拾う</button>
@@ -192,9 +197,10 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
         <p class="hint">黒板の白いフチを自動検出しました。上の写真に出た赤い枠は、ドラッグで移動・ハンドルで拡大縮小できます。「確定」を押した後も、書き出すまでは自由に動かせます。</p>
         <details style="margin-top:4px">
           <summary class="mini" style="cursor:pointer; display:inline-block">新しい黒板側の切り取り範囲を手動調整する</summary>
-          <p class="hint" style="margin-top:8px">自動検出がずれている場合、枠の中をドラッグで移動・縁の■で拡大縮小してください。枠の外をドラッグすると表示を動かせます(2本指ピンチでも拡大縮小できます)。</p>
+          <p class="hint" style="margin-top:8px">自動検出がずれている場合、枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます(2本指ピンチでも拡大縮小できます)。</p>
           <div class="toolbar" id="srcViewToolbar" style="margin-bottom:8px">
             <button type="button" id="srcOverviewBtn">全体表示</button>
+            <button type="button" id="srcResetBtn">自動検出に戻す</button>
             <div class="zoombtns">
               <button type="button" id="srcZoomOut" title="縮小">－</button>
               <button type="button" id="srcZoomIn" title="拡大">＋</button>
@@ -281,6 +287,8 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   let viewport = null; // {x,y,w,h} in base-image pixel space
   let eyedropArmed = false;
   let activeTool = 'replace'; // 'text' | 'replace'
+  let textMode = 'pan'; // 'pan' | 'select' — only used by the "文字を修正" tool, decides what a
+                        // fresh one-finger drag does when there is no selection box yet
 
   let draftRect = null;   // {x,y,w,h} base coords
   let draftFill = null;   // 'rgb(...)'
@@ -422,6 +430,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   }
 
   function pointInRect(px, py, r){ return px>=r.x && px<=r.x+r.w && py>=r.y && py<=r.y+r.h; }
+  function clamp(v, lo, hi){ return hi < lo ? lo : Math.max(lo, Math.min(hi, v)); }
 
   const HANDLE_HIT_R = 16; // screen-px tap radius for a resize handle, generous for touch
   function rectHandles(r){
@@ -511,6 +520,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       workCtx.strokeRect(bbox.x, bbox.y, bbox.w, bbox.h);
       workCtx.restore();
     }
+    updateUndoBtn();
   }
 
   // ---------- background sampling ----------
@@ -649,6 +659,10 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       startPan();
       return;
     }
+    if (textMode !== 'select'){
+      startPan();
+      return;
+    }
     dragging = 'rect-new';
     draftText = null;
     editPanel.hidden = true;
@@ -680,7 +694,8 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       render();
     } else if (dragging === 'rect-move'){
       const dx = b.x - dragStart.bx, dy = b.y - dragStart.by;
-      draftRect.x = dragStart.rx0 + dx; draftRect.y = dragStart.ry0 + dy;
+      draftRect.x = clamp(dragStart.rx0 + dx, 0, imgW - draftRect.w);
+      draftRect.y = clamp(dragStart.ry0 + dy, 0, imgH - draftRect.h);
       if (draftText){ draftText.x = dragStart.tx0 + dx; draftText.y = dragStart.ty0 + dy; }
       render();
     } else if (dragging === 'rect-resize'){
@@ -697,7 +712,9 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       else if (handle === 'e'){ nw = rw0+dx; }
       if (nw < 0){ nx += nw; nw = -nw; }
       if (nh < 0){ ny += nh; nh = -nh; }
-      draftRect = { x:nx, y:ny, w:Math.max(8,nw), h:Math.max(8,nh) };
+      nw = Math.min(Math.max(8,nw), imgW); nh = Math.min(Math.max(8,nh), imgH);
+      nx = clamp(nx, 0, imgW - nw); ny = clamp(ny, 0, imgH - nh);
+      draftRect = { x:nx, y:ny, w:nw, h:nh };
       render();
     } else if (dragging === 'text-move'){
       const dx = b.x - dragStart.bx, dy = b.y - dragStart.by;
@@ -710,11 +727,12 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       const newH = newW / aspect;
       const nx = b.x >= dragStart.bx ? dragStart.bx : dragStart.bx - newW;
       const ny = b.y >= dragStart.by ? dragStart.by : dragStart.by - newH;
-      pasteRect = { x:nx, y:ny, w:newW, h:newH };
+      pasteRect = { x: clamp(nx, 0, imgW-newW), y: clamp(ny, 0, imgH-newH), w:newW, h:newH };
       render();
     } else if (dragging === 'paste-move'){
       const dx = b.x - dragStart.bx, dy = b.y - dragStart.by;
-      pasteRect.x = dragStart.rx0 + dx; pasteRect.y = dragStart.ry0 + dy;
+      pasteRect.x = clamp(dragStart.rx0 + dx, 0, imgW - pasteRect.w);
+      pasteRect.y = clamp(dragStart.ry0 + dy, 0, imgH - pasteRect.h);
       render();
     } else if (dragging === 'paste-resize'){
       // Locked to the new blackboard crop's aspect ratio: only the 4 corner handles are
@@ -727,14 +745,15 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
                    : handle === 'sw' ? { x:rx0+rw0, y:ry0 }
                    :                   { x:rx0,     y:ry0 };
       const rawW = Math.abs(b.x - anchor.x), rawH = Math.abs(b.y - anchor.y);
-      const newW = Math.max(rawW, rawH*aspect, 20);
-      const newH = newW / aspect;
+      let newW = Math.min(Math.max(rawW, rawH*aspect, 20), imgW);
+      let newH = newW / aspect;
+      if (newH > imgH){ newH = imgH; newW = newH * aspect; }
       let nx, ny;
       if (handle === 'nw'){ nx = anchor.x - newW; ny = anchor.y - newH; }
       else if (handle === 'ne'){ nx = anchor.x; ny = anchor.y - newH; }
       else if (handle === 'sw'){ nx = anchor.x - newW; ny = anchor.y; }
       else { nx = anchor.x; ny = anchor.y; }
-      pasteRect = { x:nx, y:ny, w:newW, h:newH };
+      pasteRect = { x: clamp(nx, 0, imgW-newW), y: clamp(ny, 0, imgH-newH), w:newW, h:newH };
       render();
     }
   });
@@ -763,6 +782,8 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
         document.getElementById('boldChk').checked = true;
         setAlign('left');
         editPanel.hidden = false;
+        editPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        updateStageHint();
       }
       render();
     }
@@ -789,9 +810,13 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 
   function updateStageHint(){
     if (activeTool === 'replace'){
-      stageHint.textContent = 'オレンジの枠の中をドラッグで移動、角の■で拡大縮小できます。枠の外をドラッグすると表示を動かせます(2本指ピンチでも拡大縮小できます)。';
+      stageHint.textContent = 'オレンジの枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます(2本指ピンチでも拡大縮小できます)。';
+    } else if (draftRect){
+      stageHint.textContent = '枠の中をドラッグで移動、枠のまわりにある四角いマーク(■)をドラッグで拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます。';
+    } else if (textMode === 'select'){
+      stageHint.textContent = '直したい文字の上を指でなぞるようにドラッグして囲んでください。オレンジの枠が新しく出てきます。';
     } else {
-      stageHint.textContent = '直したい文字の上をドラッグして囲んでください。枠が出たら、枠の中をドラッグで移動・縁の■で拡大縮小、枠の外をドラッグすると表示を動かせます。';
+      stageHint.textContent = '今は「表示を動かす」モードです。ドラッグすると表示位置を動かせます(2本指ピンチでも拡大縮小できます)。直したい文字が画面に収まったら、上の「文字を選択する」ボタンを押してから文字の上をドラッグして囲んでください。';
     }
   }
 
@@ -799,6 +824,19 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     eyedropArmed = !eyedropArmed;
     e.currentTarget.classList.toggle('active', eyedropArmed);
     setStatus(eyedropArmed ? '黒板の地色をタップしてください' : '');
+  });
+
+  // ---------- text-tool pan/select mode toggle ----------
+  // Only the "文字を修正" tool needs this: unlike the paste tool (which always has a
+  // live pasteRect to anchor "outside the box = pan" on), there is nothing to drag
+  // against until a selection box exists, so the very first drag needs an explicit
+  // mode to tell it apart from "just let me look around".
+  document.getElementById('textModeToolbar').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-textmode]');
+    if (!btn) return;
+    textMode = btn.dataset.textmode;
+    document.querySelectorAll('#textModeToolbar button[data-textmode]').forEach(b => b.classList.toggle('active', b===btn));
+    updateStageHint();
   });
 
   // ---------- tool switch (text patch vs whole-blackboard replace) ----------
@@ -810,8 +848,11 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     document.querySelectorAll('#toolToolbar button[data-tool]').forEach(b => b.classList.toggle('active', b===btn));
     draftRect = null; draftFill = null; draftText = null; editPanel.hidden = true;
     pasteRect = null;
+    textMode = 'pan';
+    document.querySelectorAll('#textModeToolbar button[data-textmode]').forEach(b => b.classList.toggle('active', b.dataset.textmode==='pan'));
     document.getElementById('replacePanel').hidden = (activeTool !== 'replace');
     document.getElementById('eyedropBtn').hidden = (activeTool === 'replace');
+    document.getElementById('textModeToolbar').hidden = (activeTool !== 'text');
     updateStageHint();
     render();
   });
@@ -931,6 +972,13 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   document.getElementById('srcOverviewBtn').addEventListener('click', () => {
     srcViewport = { x:0, y:0, w:srcW, h:srcH };
     fitSrcStage();
+  });
+  document.getElementById('srcResetBtn').addEventListener('click', () => {
+    if (!srcW) return;
+    srcDraftRect = autoBoardBox(srcCtx, srcW, srcH);
+    zoomSrcTo(srcDraftRect);
+    renderSrc();
+    setStatus('切り取り範囲を自動検出の位置に戻しました');
   });
   document.getElementById('srcZoomIn').addEventListener('click', () => zoomSrcBy(0.8));
   document.getElementById('srcZoomOut').addEventListener('click', () => zoomSrcBy(1.25));
@@ -1052,13 +1100,13 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     }
     const b = srcToBase(e.clientX, e.clientY);
     if (srcDragging === 'new'){
-      srcDraftRect = {
-        x: Math.min(srcDragStart.bx, b.x), y: Math.min(srcDragStart.by, b.y),
-        w: Math.abs(b.x - srcDragStart.bx), h: Math.abs(b.y - srcDragStart.by)
-      };
+      const x = Math.min(srcDragStart.bx, b.x), y = Math.min(srcDragStart.by, b.y);
+      const w = Math.abs(b.x - srcDragStart.bx), h = Math.abs(b.y - srcDragStart.by);
+      srcDraftRect = { x: clamp(x, 0, srcW-w), y: clamp(y, 0, srcH-h), w, h };
     } else if (srcDragging === 'move'){
       const dx = b.x - srcDragStart.bx, dy = b.y - srcDragStart.by;
-      srcDraftRect.x = srcDragStart.rx0 + dx; srcDraftRect.y = srcDragStart.ry0 + dy;
+      srcDraftRect.x = clamp(srcDragStart.rx0 + dx, 0, srcW - srcDraftRect.w);
+      srcDraftRect.y = clamp(srcDragStart.ry0 + dy, 0, srcH - srcDraftRect.h);
     } else if (srcDragging === 'resize'){
       const dx = b.x - srcDragStart.bx, dy = b.y - srcDragStart.by;
       const { handle, rx0, ry0, rw0, rh0 } = srcDragStart;
@@ -1073,7 +1121,9 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       else if (handle === 'e'){ nw = rw0+dx; }
       if (nw < 0){ nx += nw; nw = -nw; }
       if (nh < 0){ ny += nh; nh = -nh; }
-      srcDraftRect = { x:nx, y:ny, w:Math.max(8,nw), h:Math.max(8,nh) };
+      nw = Math.min(Math.max(8,nw), srcW); nh = Math.min(Math.max(8,nh), srcH);
+      nx = clamp(nx, 0, srcW - nw); ny = clamp(ny, 0, srcH - nh);
+      srcDraftRect = { x:nx, y:ny, w:nw, h:nh };
     }
     renderSrc();
   });
@@ -1152,8 +1202,16 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     if (btn) setAlign(btn.dataset.align);
   });
 
+  function backToTextPanMode(){
+    textMode = 'pan';
+    document.querySelectorAll('#textModeToolbar button[data-textmode]').forEach(b => b.classList.toggle('active', b.dataset.textmode==='pan'));
+    updateStageHint();
+  }
+
   document.getElementById('cancelEdit').addEventListener('click', () => {
-    draftRect = null; draftText = null; editPanel.hidden = true; render();
+    draftRect = null; draftText = null; editPanel.hidden = true;
+    backToTextPanMode();
+    render();
   });
 
   document.getElementById('commitEdit').addEventListener('click', () => {
@@ -1169,6 +1227,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     baseCtx.restore();
     draftRect = null; draftText = null;
     editPanel.hidden = true;
+    backToTextPanMode();
     setStatus('修正を反映しました');
     render();
   });
@@ -1179,17 +1238,36 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     if (history.length > HISTORY_LIMIT) history.shift();
     updateUndoBtn();
   }
+  function hasPendingDraft(){
+    return (activeTool === 'text' && !!draftRect) || (activeTool === 'replace' && !!pasteRect);
+  }
   function updateUndoBtn(){
-    document.getElementById('undoBtn').disabled = history.length === 0;
+    document.getElementById('undoBtn').disabled = history.length === 0 && !hasPendingDraft();
   }
   document.getElementById('undoBtn').addEventListener('click', () => {
+    // A selection box or pending paste that hasn't been committed to the photo yet isn't
+    // in the history stack (nothing was drawn into the canvas for it), so undo takes that
+    // back first — same effect as the キャンセル button — before reaching for a real
+    // committed edit.
+    if (activeTool === 'text' && draftRect){
+      draftRect = null; draftText = null; editPanel.hidden = true;
+      backToTextPanMode();
+      setStatus('選択を取り消しました');
+      render();
+      return;
+    }
+    if (activeTool === 'replace' && pasteRect){
+      pasteRect = (imgW && imgH) ? autoBoardBox(baseCtx, imgW, imgH) : null;
+      setStatus('貼り付け位置を自動検出の位置に戻しました');
+      render();
+      return;
+    }
     const last = history.pop();
     if (!last) return;
     const img = new Image();
     img.onload = () => {
       baseCtx.clearRect(0,0,imgW,imgH);
       baseCtx.drawImage(img, 0, 0);
-      updateUndoBtn();
       render();
       setStatus('元に戻しました');
     };
@@ -1251,10 +1329,13 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     draftRect = null; draftFill = null; draftText = null;
     srcW = 0; srcH = 0; srcDraftRect = null; pasteRect = null;
     activeTool = 'replace';
+    textMode = 'pan';
     pointers.clear(); pinch = null; dragging = null; dragStart = null;
     srcPointers.clear(); srcPinch = null; srcDragging = null; srcDragStart = null;
     document.querySelectorAll('#toolToolbar button[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool==='replace'));
+    document.querySelectorAll('#textModeToolbar button[data-textmode]').forEach(b => b.classList.toggle('active', b.dataset.textmode==='pan'));
     document.getElementById('replacePanel').hidden = false;
+    document.getElementById('textModeToolbar').hidden = true;
     document.getElementById('srcCropWrap').hidden = true;
     document.getElementById('srcFileInput').value = '';
     document.getElementById('eyedropBtn').hidden = true;
