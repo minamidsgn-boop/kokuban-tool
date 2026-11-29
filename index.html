@@ -879,8 +879,8 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       // Below the photo, not above: people read this right after pressing "この内容で
       // 貼り付けを確定" and scrolling back up to check the result, so it needs to sit
       // right next to the photo at that moment, not up near the buttons.
-      stageHintBelow.textContent = pasteRect
-        ? '黒板の縦横比がずれていたり、大きさが合っていない場合は、四隅の■をドラッグして黒板の大きさを調整してください。写真を拡大して、黒板が正しい位置に切り取れているかも確認してください(遠目には合って見えても、拡大すると少しずれていることがあります)。'
+      stageHintBelow.innerHTML = pasteRect
+        ? '①写真を拡大して、黒板が正しく切り取られているか確認<br>②縦横比が崩れていたり黒板の大きさが合っていない場合は、四隅の■をドラッグして縦横比・大きさを調整'
         : '';
     } else if (draftRect){
       stageHint.textContent = '枠の中をドラッグで移動、枠のまわりにある四角いマーク(■)をドラッグで拡大縮小できます。';
