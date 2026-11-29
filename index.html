@@ -976,6 +976,16 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   // its mostly-white interior. A flood fill — rather than scanning fixed rows/columns —
   // means a patch of forest background that merely shares the frame's color somewhere
   // else in the photo can't be mistaken for board, since it isn't actually connected to it.
+  // Finds the blackboard by growing outward from its bottom-left corner (the template
+  // always touches it) through pixels that are BOTH locally smooth (low contrast against
+  // their immediate neighbors — true of a printed board's solid fills and thin rule lines,
+  // whatever colors they happen to be: white, black, or the dark-green background some
+  // templates use) AND roughly the right color (close to the frame/corner's own sampled
+  // color, or close to plain white or plain black, which covers printed text/lines).
+  // Natural forest backgrounds are typically *locally busy* even where they're broadly the
+  // same brightness as the board (sunlit bark, foliage, soil), so the smoothness test is
+  // what keeps the fill from leaking into them — color similarity alone isn't enough, since
+  // some background surfaces (a bright log face, a pale rock) can be close in color too.
   function detectBoardBox(ctx, w, h){
     const SCALE_MAX = 360; // analyse a small downscaled copy: fast, and noise-tolerant
     const scale = Math.min(1, SCALE_MAX / Math.max(w, h));
@@ -990,10 +1000,11 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     catch (e) { return null; }
 
     const px = (x, y) => { const i = (y*sw + x)*4; return [data[i], data[i+1], data[i+2]]; };
+    const lum = (x, y) => { const i = (y*sw + x)*4; return 0.299*data[i] + 0.587*data[i+1] + 0.114*data[i+2]; };
     const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
 
     // Average a small patch right at the corner (rather than one noisy pixel) to read
-    // the frame's actual color, whatever it is.
+    // the frame/interior's actual color, whatever it is.
     const seedX = Math.min(sw-1, Math.max(0, Math.round(sw*0.015)));
     const seedY = Math.max(0, sh-1-Math.round(sh*0.015));
     let sr=0, sg=0, sb=0, sn=0;
@@ -1005,27 +1016,35 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       }
     }
     const seed = [sr/sn, sg/sn, sb/sn];
-    // Tight on purpose: a looser match let the fill bridge through a nearby sunlit log or
-    // freshly cut (pale) log face in some photos, since those can be almost as uniform and
-    // close in color to the frame/interior as the board itself, inflating the detected box
-    // well past the board's real edge.
-    const boardLike = (p) => dist(p, seed) < 5 || dist(p, [255,255,255]) < 20;
+    const colorLike = (p) => dist(p, seed) < 70 || dist(p, [255,255,255]) < 80 || dist(p, [0,0,0]) < 70;
 
     // Cap the search to the bottom-left ~75% of the photo so a flood fill can't run away
     // through an unrelated large dark or bright area elsewhere in the scene.
     const regionW = Math.min(sw, Math.max(1, Math.round(sw*0.75)));
     const regionY0 = Math.max(0, sh - Math.round(sh*0.75));
+    const SMOOTH_THRESH = 22;
 
-    // The board's interior is usually a form with thin black grid lines splitting it into
-    // cells of text, which would otherwise wall off a plain flood fill into just one tiny
-    // cell. Precompute the raw color mask, then dilate it by a couple of pixels so the fill
-    // can bridge those thin lines and still reach the board's actual outer edge.
     const mask = new Uint8Array(sw*sh);
     for (let y=regionY0; y<sh; y++){
       for (let x=0; x<regionW; x++){
-        if (boardLike(px(x,y))) mask[y*sw+x] = 1;
+        if (!colorLike(px(x,y))) continue;
+        let mn = 1e9, mx = -1e9;
+        for (let dy=-1; dy<=1; dy++){
+          for (let dx=-1; dx<=1; dx++){
+            const nx=x+dx, ny=y+dy;
+            if (nx<0 || ny<0 || nx>=sw || ny>=sh) continue;
+            const v = lum(nx,ny);
+            if (v<mn) mn=v; if (v>mx) mx=v;
+          }
+        }
+        if ((mx-mn) <= SMOOTH_THRESH) mask[y*sw+x] = 1;
       }
     }
+
+    // The board's interior is usually a form with thin grid lines splitting it into cells
+    // of text, which would otherwise wall off a plain flood fill into just one tiny cell.
+    // Dilate the mask by a couple of pixels so the fill can bridge those thin lines and
+    // still reach the board's actual outer edge.
     const RAD = 2;
     const dmask = new Uint8Array(sw*sh);
     for (let y=regionY0; y<sh; y++){
@@ -1043,10 +1062,29 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       }
     }
 
+    // The exact corner pixel itself can be noisy (JPEG block edge, anti-aliasing of the
+    // frame's diagonal corner clip) and fail its own smoothness test, so don't insist the
+    // flood fill start exactly there — hop to the nearest pixel that actually passes the
+    // mask within a small search radius.
+    let startX = seedX, startY = seedY;
+    if (!dmask[seedY*sw+seedX]){
+      let found = false;
+      for (let rad=1; rad<=20 && !found; rad++){
+        for (let dy=-rad; dy<=rad && !found; dy++){
+          for (let dx=-rad; dx<=rad && !found; dx++){
+            const nx=seedX+dx, ny=seedY+dy;
+            if (nx<0 || ny<regionY0 || nx>=regionW || ny>=sh) continue;
+            if (dmask[ny*sw+nx]){ startX=nx; startY=ny; found=true; }
+          }
+        }
+      }
+      if (!found) return null;
+    }
+
     const visited = new Uint8Array(sw*sh);
-    const qx = [seedX], qy = [seedY];
-    visited[seedY*sw + seedX] = 1;
-    let minX=seedX, maxX=seedX, minY=seedY, maxY=seedY;
+    const qx = [startX], qy = [startY];
+    visited[startY*sw + startX] = 1;
+    let minX=startX, maxX=startX, minY=startY, maxY=startY;
     for (let head=0; head<qx.length; head++){
       const x = qx[head], y = qy[head];
       if (x<minX) minX=x; if (x>maxX) maxX=x;
@@ -1063,6 +1101,12 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 
     const boxW = maxX - minX + 1, boxH = maxY - minY + 1;
     if (boxW < sw*0.08 || boxH < sh*0.08 || boxW > regionW*0.97 || boxH > (sh-regionY0)*0.97) return null;
+    // A clean board detection fills most of its own bounding box (it's one solid rectangle,
+    // after all). A much emptier box means the fill likely leaked out through a gap and
+    // latched onto a second, separate smooth area (e.g. a log) some distance away — safer
+    // to admit defeat here than hand back a confidently wrong crop.
+    const fillRatio = qx.length / (boxW * boxH);
+    if (fillRatio < 0.65) return null;
     const back = 1/scale;
     return { x: 0, y: h - boxH*back, w: boxW*back, h: boxH*back };
   }
