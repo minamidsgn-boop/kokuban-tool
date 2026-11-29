@@ -214,8 +214,8 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       <button type="button" data-textmode="select">文字を選択する</button>
     </div>
 
+    <p class="hint" id="stageHint"></p>
     <div class="stage-wrap"><canvas id="work"></canvas></div>
-    <p class="hint" id="stageHint">オレンジの枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます(2本指ピンチでも拡大縮小できます)。</p>
 
     <div class="toolbar" id="toolsRow">
       <button type="button" id="eyedropBtn" hidden>色を拾う</button>
@@ -237,7 +237,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
             <span>自動検出がずれていたら、ここをタップして手動で調整</span>
             <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
           </summary>
-          <p class="hint" style="margin-top:8px">枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます(2本指ピンチでも拡大縮小できます)。</p>
+          <p class="hint" style="margin-top:8px">枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。</p>
           <div class="toolbar" id="srcViewToolbar" style="margin-bottom:8px">
             <button type="button" id="srcOverviewBtn">全体表示</button>
             <button type="button" class="icon-btn" id="srcUndoBtn" disabled title="一つ前の切り取り範囲に戻す">
@@ -299,23 +299,26 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     <p class="status" id="statusMsg"></p>
 
     <div class="actions">
-      <button type="button" class="btn-primary" id="exportBtn">保存して書き出す</button>
       <button type="button" class="btn-secondary" id="resetBtn">別の写真を編集する</button>
+      <button type="button" class="btn-primary" id="exportBtn">保存して書き出す</button>
     </div>
   </section>
 
   <section id="exportView" hidden class="card">
-    <img id="resultImg" alt="修正後の写真">
+    <div class="save-note">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>下の画像を<strong>長押し</strong>して「写真に保存」(スマホ)、<strong>右クリック</strong>して「画像を保存」(PC)してください。</span>
+    </div>
+    <img id="resultImg" alt="修正後の写真" style="margin-top:12px">
     <div class="save-note" id="savedNote" hidden style="margin-top:12px">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 6L9 17l-5-5"/></svg>
       <span>保存しました。端末の「ダウンロード」フォルダをご確認ください。</span>
     </div>
-    <p class="hint" id="exportHint" style="margin-top:10px">下のボタンで保存できます。この画像を<strong>長押し(スマホ)</strong>・<strong>右クリック(PC)</strong>して直接「画像を保存」することもできます。</p>
     <div class="actions" style="margin-top:14px">
-      <button type="button" class="btn-primary" id="retrySaveBtn">保存する</button>
       <button type="button" class="btn-secondary" id="backToEdit">編集に戻る</button>
       <button type="button" class="btn-secondary" id="newPhotoBtn">別の写真を編集する</button>
     </div>
+    <button type="button" class="mini" id="retrySaveBtn" style="width:100%; margin-top:12px">長押しでうまく保存できない場合はこちら</button>
   </section>
 </div>
 
@@ -388,6 +391,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
         picker.hidden = true; exportView.hidden = true;
         editor.hidden = false;
         updateUndoBtn();
+        updateStageHint();
         fitStage();
       };
       img.src = reader.result;
@@ -867,13 +871,17 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 
   function updateStageHint(){
     if (activeTool === 'replace'){
-      stageHint.textContent = 'オレンジの枠の中をドラッグすると移動、枠の四すみにある四角いマーク(■)をドラッグすると拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます(2本指ピンチでも拡大縮小できます)。';
+      // Nothing to say yet until a replacement board photo is chosen below — there is no
+      // orange frame on screen for this text to refer to before that.
+      stageHint.textContent = pasteRect
+        ? '黒板の縦横比がずれていたり、大きさが合っていない場合は、四隅の■をドラッグして黒板の大きさを調整してください。'
+        : '';
     } else if (draftRect){
-      stageHint.textContent = '枠の中をドラッグで移動、枠のまわりにある四角いマーク(■)をドラッグで拡大縮小できます。枠の外をドラッグすると表示そのものを動かせます。';
+      stageHint.textContent = '枠の中をドラッグで移動、枠のまわりにある四角いマーク(■)をドラッグで拡大縮小できます。';
     } else if (textMode === 'select'){
       stageHint.textContent = '直したい文字の上を指でなぞるようにドラッグして囲んでください。オレンジの枠が新しく出てきます。';
     } else {
-      stageHint.textContent = '今は「表示を動かす」モードです。ドラッグすると表示位置を動かせます(2本指ピンチでも拡大縮小できます)。直したい文字が画面に収まったら、上の「文字を選択する」ボタンを押してから文字の上をドラッグして囲んでください。';
+      stageHint.textContent = '今は「表示を動かす」モードです。ドラッグすると表示位置を動かせます。直したい文字が画面に収まったら、上の「文字を選択する」ボタンを押してから文字の上をドラッグして囲んでください。';
     }
   }
 
