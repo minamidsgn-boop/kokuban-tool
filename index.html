@@ -216,6 +216,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 
     <p class="hint" id="stageHint"></p>
     <div class="stage-wrap"><canvas id="work"></canvas></div>
+    <p class="hint" id="stageHintBelow"></p>
 
     <div class="toolbar" id="toolsRow">
       <button type="button" id="eyedropBtn" hidden>色を拾う</button>
@@ -361,6 +362,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   const editPanel = document.getElementById('editPanel');
   const statusMsg = document.getElementById('statusMsg');
   const stageHint = document.getElementById('stageHint');
+  const stageHintBelow = document.getElementById('stageHintBelow');
 
   function setStatus(msg){
     statusMsg.textContent = msg || '';
@@ -873,15 +875,22 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     if (activeTool === 'replace'){
       // Nothing to say yet until a replacement board photo is chosen below — there is no
       // orange frame on screen for this text to refer to before that.
-      stageHint.textContent = pasteRect
+      stageHint.textContent = '';
+      // Below the photo, not above: people read this right after pressing "この内容で
+      // 貼り付けを確定" and scrolling back up to check the result, so it needs to sit
+      // right next to the photo at that moment, not up near the buttons.
+      stageHintBelow.textContent = pasteRect
         ? '黒板の縦横比がずれていたり、大きさが合っていない場合は、四隅の■をドラッグして黒板の大きさを調整してください。'
         : '';
     } else if (draftRect){
       stageHint.textContent = '枠の中をドラッグで移動、枠のまわりにある四角いマーク(■)をドラッグで拡大縮小できます。';
+      stageHintBelow.textContent = '';
     } else if (textMode === 'select'){
       stageHint.textContent = '直したい文字の上を指でなぞるようにドラッグして囲んでください。オレンジの枠が新しく出てきます。';
+      stageHintBelow.textContent = '';
     } else {
       stageHint.textContent = '今は「表示を動かす」モードです。ドラッグすると表示位置を動かせます。直したい文字が画面に収まったら、上の「文字を選択する」ボタンを押してから文字の上をドラッグして囲んでください。';
+      stageHintBelow.textContent = '';
     }
   }
 
