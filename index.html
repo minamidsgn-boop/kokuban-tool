@@ -967,7 +967,10 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
 
   document.getElementById('srcFileInput').addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
-    if (file){ flattenPendingPaste(); loadSrcFile(file); }
+    // Picking a different board photo means "forget that last choice", not "bake it in
+    // first" — flattening here would silently paste whatever board was pending (even one
+    // the user picked by mistake and never confirmed) before swapping in the new one.
+    if (file){ loadSrcFile(file); }
   });
 
   // Finds the blackboard by growing outward from its bottom-left corner (which the
