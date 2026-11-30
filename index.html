@@ -986,8 +986,106 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   // same brightness as the board (sunlit bark, foliage, soil), so the smoothness test is
   // what keeps the fill from leaking into them — color similarity alone isn't enough, since
   // some background surfaces (a bright log face, a pale rock) can be close in color too.
+  // Shared core: grows outward from a seed point through pixels that are both locally
+  // smooth (low contrast against their immediate neighbors — true of a printed board's
+  // solid fills and rule lines, whatever color they are: white, black, or a dark-green
+  // background) and roughly the right color (close to the seed's own color, or to plain
+  // white, or to plain black — which between them cover a frame, its interior, and its
+  // printed text, in any combination). The mask is dilated first so the fill can bridge
+  // both thin internal grid lines AND a solid border band between two differently-colored
+  // regions (e.g. a black frame around a white interior) — without that, the fill stops
+  // dead at the first such internal edge, which looks like "detected" but sits well inside
+  // the board's true outline. `rad` is in the same pixel units as everything else passed
+  // in, so the caller scales it to match whatever resolution it's operating at.
+  function floodBoard(px, lum, W, H, seedX, seedY, regionW, regionY0, rad){
+    const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+    let sr=0, sg=0, sb=0, sn=0;
+    for (let dy=-1; dy<=1; dy++){
+      for (let dx=-1; dx<=1; dx++){
+        const x = seedX+dx, y = seedY+dy;
+        if (x<0 || y<0 || x>=W || y>=H) continue;
+        const p = px(x,y); sr+=p[0]; sg+=p[1]; sb+=p[2]; sn++;
+      }
+    }
+    if (!sn) return null;
+    const seed = [sr/sn, sg/sn, sb/sn];
+    const colorLike = (p) => dist(p, seed) < 70 || dist(p, [255,255,255]) < 80 || dist(p, [0,0,0]) < 70;
+    const SMOOTH_THRESH = 22;
+
+    const mask = new Uint8Array(W*H);
+    for (let y=regionY0; y<H; y++){
+      for (let x=0; x<regionW; x++){
+        if (!colorLike(px(x,y))) continue;
+        let mn = 1e9, mx = -1e9;
+        for (let dy=-1; dy<=1; dy++){
+          for (let dx=-1; dx<=1; dx++){
+            const nx=x+dx, ny=y+dy;
+            if (nx<0 || ny<0 || nx>=W || ny>=H) continue;
+            const v = lum(nx,ny);
+            if (v<mn) mn=v; if (v>mx) mx=v;
+          }
+        }
+        if ((mx-mn) <= SMOOTH_THRESH) mask[y*W+x] = 1;
+      }
+    }
+
+    const dmask = new Uint8Array(W*H);
+    for (let y=regionY0; y<H; y++){
+      for (let x=0; x<regionW; x++){
+        if (mask[y*W+x]){ dmask[y*W+x] = 1; continue; }
+        let hit = false;
+        for (let dy=-rad; dy<=rad && !hit; dy++){
+          for (let dx=-rad; dx<=rad && !hit; dx++){
+            const nx=x+dx, ny=y+dy;
+            if (nx<0 || ny<regionY0 || nx>=regionW || ny>=H) continue;
+            if (mask[ny*W+nx]) hit = true;
+          }
+        }
+        if (hit) dmask[y*W+x] = 1;
+      }
+    }
+
+    // The exact seed pixel can itself be noisy (JPEG block edge, anti-aliasing of the
+    // frame's diagonal corner clip) and fail its own smoothness test, so don't insist the
+    // flood fill start exactly there — hop to the nearest pixel that actually passes.
+    let startX = seedX, startY = seedY;
+    if (!dmask[seedY*W+seedX]){
+      let found = false;
+      const hopMax = Math.max(20, rad*4);
+      for (let r=1; r<=hopMax && !found; r++){
+        for (let dy=-r; dy<=r && !found; dy++){
+          for (let dx=-r; dx<=r && !found; dx++){
+            const nx=seedX+dx, ny=seedY+dy;
+            if (nx<0 || ny<regionY0 || nx>=regionW || ny>=H) continue;
+            if (dmask[ny*W+nx]){ startX=nx; startY=ny; found=true; }
+          }
+        }
+      }
+      if (!found) return null;
+    }
+
+    const visited = new Uint8Array(W*H);
+    const qx = [startX], qy = [startY];
+    visited[startY*W + startX] = 1;
+    let minX=startX, maxX=startX, minY=startY, maxY=startY;
+    for (let head=0; head<qx.length; head++){
+      const x = qx[head], y = qy[head];
+      if (x<minX) minX=x; if (x>maxX) maxX=x;
+      if (y<minY) minY=y; if (y>maxY) maxY=y;
+      const nbrs = [[x+1,y],[x-1,y],[x,y+1],[x,y-1]];
+      for (const [nx,ny] of nbrs){
+        if (nx<0 || ny<0 || nx>=regionW || ny<regionY0 || ny>=H) continue;
+        const idx = ny*W + nx;
+        if (visited[idx]) continue;
+        visited[idx] = 1;
+        if (dmask[idx]){ qx.push(nx); qy.push(ny); }
+      }
+    }
+    return { minX, maxX, minY, maxY, count: qx.length };
+  }
+
   function detectBoardBox(ctx, w, h){
-    const SCALE_MAX = 360; // analyse a small downscaled copy: fast, and noise-tolerant
+    const SCALE_MAX = 360; // analyse a small downscaled copy first: fast, and noise-tolerant
     const scale = Math.min(1, SCALE_MAX / Math.max(w, h));
     const sw = Math.max(1, Math.round(w * scale));
     const sh = Math.max(1, Math.round(h * scale));
@@ -998,200 +1096,40 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     let data;
     try { data = sctx.getImageData(0, 0, sw, sh).data; }
     catch (e) { return null; }
-
     const px = (x, y) => { const i = (y*sw + x)*4; return [data[i], data[i+1], data[i+2]]; };
     const lum = (x, y) => { const i = (y*sw + x)*4; return 0.299*data[i] + 0.587*data[i+1] + 0.114*data[i+2]; };
-    const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
 
-    // Average a small patch right at the corner (rather than one noisy pixel) to read
-    // the frame/interior's actual color, whatever it is.
     const seedX = Math.min(sw-1, Math.max(0, Math.round(sw*0.015)));
     const seedY = Math.max(0, sh-1-Math.round(sh*0.015));
-    let sr=0, sg=0, sb=0, sn=0;
-    for (let dy=-1; dy<=1; dy++){
-      for (let dx=-1; dx<=1; dx++){
-        const x = seedX+dx, y = seedY+dy;
-        if (x<0 || y<0 || x>=sw || y>=sh) continue;
-        const p = px(x,y); sr+=p[0]; sg+=p[1]; sb+=p[2]; sn++;
-      }
-    }
-    const seed = [sr/sn, sg/sn, sb/sn];
-    const colorLike = (p) => dist(p, seed) < 70 || dist(p, [255,255,255]) < 80 || dist(p, [0,0,0]) < 70;
-
     // Cap the search to the bottom-left ~75% of the photo so a flood fill can't run away
     // through an unrelated large dark or bright area elsewhere in the scene.
     const regionW = Math.min(sw, Math.max(1, Math.round(sw*0.75)));
     const regionY0 = Math.max(0, sh - Math.round(sh*0.75));
-    const SMOOTH_THRESH = 22;
 
-    const mask = new Uint8Array(sw*sh);
-    for (let y=regionY0; y<sh; y++){
-      for (let x=0; x<regionW; x++){
-        if (!colorLike(px(x,y))) continue;
-        let mn = 1e9, mx = -1e9;
-        for (let dy=-1; dy<=1; dy++){
-          for (let dx=-1; dx<=1; dx++){
-            const nx=x+dx, ny=y+dy;
-            if (nx<0 || ny<0 || nx>=sw || ny>=sh) continue;
-            const v = lum(nx,ny);
-            if (v<mn) mn=v; if (v>mx) mx=v;
-          }
-        }
-        if ((mx-mn) <= SMOOTH_THRESH) mask[y*sw+x] = 1;
-      }
-    }
-
-    // The board's interior is usually a form with thin grid lines splitting it into cells
-    // of text, which would otherwise wall off a plain flood fill into just one tiny cell.
-    // Dilate the mask by a couple of pixels so the fill can bridge those thin lines and
-    // still reach the board's actual outer edge.
-    const RAD = 2;
-    const dmask = new Uint8Array(sw*sh);
-    for (let y=regionY0; y<sh; y++){
-      for (let x=0; x<regionW; x++){
-        if (mask[y*sw+x]){ dmask[y*sw+x] = 1; continue; }
-        let hit = false;
-        for (let dy=-RAD; dy<=RAD && !hit; dy++){
-          for (let dx=-RAD; dx<=RAD && !hit; dx++){
-            const nx=x+dx, ny=y+dy;
-            if (nx<0 || ny<regionY0 || nx>=regionW || ny>=sh) continue;
-            if (mask[ny*sw+nx]) hit = true;
-          }
-        }
-        if (hit) dmask[y*sw+x] = 1;
-      }
-    }
-
-    // The exact corner pixel itself can be noisy (JPEG block edge, anti-aliasing of the
-    // frame's diagonal corner clip) and fail its own smoothness test, so don't insist the
-    // flood fill start exactly there — hop to the nearest pixel that actually passes the
-    // mask within a small search radius.
-    let startX = seedX, startY = seedY;
-    if (!dmask[seedY*sw+seedX]){
-      let found = false;
-      for (let rad=1; rad<=20 && !found; rad++){
-        for (let dy=-rad; dy<=rad && !found; dy++){
-          for (let dx=-rad; dx<=rad && !found; dx++){
-            const nx=seedX+dx, ny=seedY+dy;
-            if (nx<0 || ny<regionY0 || nx>=regionW || ny>=sh) continue;
-            if (dmask[ny*sw+nx]){ startX=nx; startY=ny; found=true; }
-          }
-        }
-      }
-      if (!found) return null;
-    }
-
-    const visited = new Uint8Array(sw*sh);
-    const qx = [startX], qy = [startY];
-    visited[startY*sw + startX] = 1;
-    let minX=startX, maxX=startX, minY=startY, maxY=startY;
-    for (let head=0; head<qx.length; head++){
-      const x = qx[head], y = qy[head];
-      if (x<minX) minX=x; if (x>maxX) maxX=x;
-      if (y<minY) minY=y; if (y>maxY) maxY=y;
-      const nbrs = [[x+1,y],[x-1,y],[x,y+1],[x,y-1]];
-      for (const [nx,ny] of nbrs){
-        if (nx<0 || ny<0 || nx>=regionW || ny<regionY0 || ny>=sh) continue;
-        const idx = ny*sw + nx;
-        if (visited[idx]) continue;
-        visited[idx] = 1;
-        if (dmask[idx]){ qx.push(nx); qy.push(ny); }
-      }
-    }
-
+    const rough = floodBoard(px, lum, sw, sh, seedX, seedY, regionW, regionY0, 2);
+    if (!rough) return null;
+    const { minX, maxX, minY, maxY, count } = rough;
     const boxW = maxX - minX + 1, boxH = maxY - minY + 1;
     if (boxW < sw*0.08 || boxH < sh*0.08 || boxW > regionW*0.97 || boxH > (sh-regionY0)*0.97) return null;
     // A clean board detection fills most of its own bounding box (it's one solid rectangle,
     // after all). A much emptier box means the fill likely leaked out through a gap and
     // latched onto a second, separate smooth area (e.g. a log) some distance away — safer
     // to admit defeat here than hand back a confidently wrong crop.
-    const fillRatio = qx.length / (boxW * boxH);
-    if (fillRatio < 0.65) return null;
+    if (count / (boxW * boxH) < 0.65) return null;
+
     const back = 1/scale;
-    // The downscaled flood fill is only a rough estimate: its smoothness test rejects the
-    // anti-aliased/JPEG-blocky pixels right where the board meets the busy background, so
-    // the filled region alone lands a little inside the board's true outer edge. Refine the
-    // two measured sides (right, top — the other two are already pinned to the photo's own
-    // corner) against the FULL-RESOLUTION photo, using this same board-like test, so the
-    // final edge is read from real pixels instead of guessed with a fixed padding amount.
-    const rough = { right: Math.round(maxX*back), top: Math.round(minY*back) };
-    return refineBoardEdges(ctx, w, h, rough);
+    // This downscaled pass is deliberately the only detection step (an earlier version
+    // re-ran the same search against the full-resolution photo to tighten the edge, but
+    // that threw away the very blurring that lets the smoothness test tell a board from
+    // background in the first place — a single leaf or sunlit patch of bark can look
+    // "smooth" in its own tiny native-resolution window — so it ended up leaking into
+    // nearby logs/foliage more often than this simpler version does). A small fixed pad
+    // compensates for this pass's own anti-aliasing bias at the true edge.
+    const PAD = Math.max(4, Math.round(sw*0.011));
+    const paddedW = Math.min(sw, boxW + PAD), paddedH = Math.min(sh, boxH + PAD);
+    return { x: 0, y: h - paddedH*back, w: paddedW*back, h: paddedH*back };
   }
 
-  // Extends the rough edge outward, one real (full-resolution) pixel at a time, through
-  // whatever still looks like board — then takes the median across several sample lines so
-  // one noisy row/column can't skew the result. Starting a little inside the rough edge and
-  // walking out (rather than starting outside and walking in) means it naturally stops as
-  // soon as the board-like run ends, right at the true edge.
-  function refineBoardEdges(ctx, w, h, rough){
-    const MAX_EXT = Math.round(Math.max(w,h) * 0.03) + 10;
-    const cropX0 = 0, cropY0 = Math.max(0, rough.top - MAX_EXT - 5);
-    const cropW = Math.min(w, rough.right + MAX_EXT + 5);
-    const cropH = h - cropY0;
-    let data;
-    try { data = ctx.getImageData(cropX0, cropY0, cropW, cropH).data; }
-    catch (e) { return { x:0, y:rough.top, w:rough.right, h:h-rough.top }; }
-
-    const px = (x,y) => { const i=((y-cropY0)*cropW + (x-cropX0))*4; return [data[i],data[i+1],data[i+2]]; };
-    const lum = (x,y) => { const i=((y-cropY0)*cropW + (x-cropX0))*4; return 0.299*data[i]+0.587*data[i+1]+0.114*data[i+2]; };
-    const dist = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
-
-    const seedX = Math.round(w*0.015), seedY = h-1-Math.round(h*0.015);
-    let sr=0, sg=0, sb=0, sn=0;
-    for (let dy=-1; dy<=1; dy++){
-      for (let dx=-1; dx<=1; dx++){
-        const x=seedX+dx, y=seedY+dy;
-        if (x<cropX0 || y<cropY0 || x>=cropX0+cropW || y>=cropY0+cropH) continue;
-        const p = px(x,y); sr+=p[0]; sg+=p[1]; sb+=p[2]; sn++;
-      }
-    }
-    const seed = sn ? [sr/sn, sg/sn, sb/sn] : [255,255,255];
-    const SMOOTH_THRESH = 22;
-    function boardLike(x, y){
-      if (x<cropX0+1 || y<cropY0+1 || x>=cropX0+cropW-1 || y>=cropY0+cropH-1) return false;
-      const p = px(x,y);
-      const colorOK = dist(p,seed)<70 || dist(p,[255,255,255])<80 || dist(p,[0,0,0])<70;
-      if (!colorOK) return false;
-      let mn=1e9, mx=-1e9;
-      for (let dy=-1; dy<=1; dy++){
-        for (let dx=-1; dx<=1; dx++){
-          const v = lum(x+dx, y+dy);
-          if (v<mn) mn=v; if (v>mx) mx=v;
-        }
-      }
-      return (mx-mn) <= SMOOTH_THRESH;
-    }
-    function median(arr){
-      if (!arr.length) return null;
-      const s = arr.slice().sort((a,b)=>a-b);
-      return s[Math.floor(s.length/2)];
-    }
-
-    const N = 16;
-    const rightSamples = [];
-    for (let i=0; i<N; i++){
-      const frac = 0.2 + 0.6*i/(N-1);
-      const y = Math.round(rough.top + frac*(h - rough.top));
-      if (y<=cropY0 || y>=h-1) continue;
-      let x = Math.max(cropX0+1, rough.right - 5);
-      while (x < cropX0+cropW-2 && boardLike(x,y)) x++;
-      if (x > rough.right - 5) rightSamples.push(x-1);
-    }
-    const finalRight = median(rightSamples) ?? rough.right;
-
-    const topSamples = [];
-    for (let i=0; i<N; i++){
-      const frac = 0.1 + 0.8*i/(N-1);
-      const x = Math.round(frac * Math.min(finalRight, w));
-      if (x<=cropX0 || x>=cropX0+cropW-1) continue;
-      let y = Math.min(cropY0+cropH-2, rough.top + 5);
-      while (y > cropY0+1 && boardLike(x,y)) y--;
-      if (y < rough.top + 5) topSamples.push(y+1);
-    }
-    const finalTop = median(topSamples) ?? rough.top;
-
-    return { x: 0, y: finalTop, w: finalRight + 1, h: h - finalTop };
-  }
   function autoBoardBox(ctx, w, h){
     return detectBoardBox(ctx, w, h) || { x:0, y:h-h*0.45, w:w*0.45, h:h*0.45 };
   }
