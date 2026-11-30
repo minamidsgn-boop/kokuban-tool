@@ -1107,8 +1107,16 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     // to admit defeat here than hand back a confidently wrong crop.
     const fillRatio = qx.length / (boxW * boxH);
     if (fillRatio < 0.65) return null;
+    // The smoothness test rejects the anti-aliased/JPEG-blocky pixels right where the board
+    // actually meets the busy background, so the filled region alone lands a little inside
+    // the board's true outer edge. Pad the two sides that were measured from the fill
+    // (right and top — the other two are already pinned exactly to the photo's corner) back
+    // out by a few source pixels to compensate, clamped to the search region.
+    const PAD = 3;
+    const paddedW = Math.min(sw, boxW + PAD);
+    const paddedH = Math.min(sh, boxH + PAD);
     const back = 1/scale;
-    return { x: 0, y: h - boxH*back, w: boxW*back, h: boxH*back };
+    return { x: 0, y: h - paddedH*back, w: paddedW*back, h: paddedH*back };
   }
   function autoBoardBox(ctx, w, h){
     return detectBoardBox(ctx, w, h) || { x:0, y:h-h*0.45, w:w*0.45, h:h*0.45 };
