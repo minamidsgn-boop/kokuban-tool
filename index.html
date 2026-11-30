@@ -1170,8 +1170,8 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     // The right edge needs less of this pad than the top edge does — both get eroded by
     // the same anti-aliasing effect, but not always by quite the same amount, since the
     // scan that finds each one sweeps a different direction through the downscaled pixels.
-    const PAD_W = Math.max(1, Math.round(sw*0.003));
-    const PAD_H = Math.max(3, Math.round(sw*0.008));
+    const PAD_W = Math.max(2, Math.round(sw*0.011));
+    const PAD_H = Math.max(2, Math.round(sw*0.0056));
     const paddedW = Math.min(sw, boxW + PAD_W), paddedH = Math.min(sh, boxH + PAD_H);
     return { x: 0, y: h - paddedH*back, w: paddedW*back, h: paddedH*back };
   }
