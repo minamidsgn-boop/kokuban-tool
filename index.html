@@ -1107,16 +1107,90 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     // to admit defeat here than hand back a confidently wrong crop.
     const fillRatio = qx.length / (boxW * boxH);
     if (fillRatio < 0.65) return null;
-    // The smoothness test rejects the anti-aliased/JPEG-blocky pixels right where the board
-    // actually meets the busy background, so the filled region alone lands a little inside
-    // the board's true outer edge. Pad the two sides that were measured from the fill
-    // (right and top — the other two are already pinned exactly to the photo's corner) back
-    // out by a few source pixels to compensate, clamped to the search region.
-    const PAD = 9;
-    const paddedW = Math.min(sw, boxW + PAD);
-    const paddedH = Math.min(sh, boxH + PAD);
     const back = 1/scale;
-    return { x: 0, y: h - paddedH*back, w: paddedW*back, h: paddedH*back };
+    // The downscaled flood fill is only a rough estimate: its smoothness test rejects the
+    // anti-aliased/JPEG-blocky pixels right where the board meets the busy background, so
+    // the filled region alone lands a little inside the board's true outer edge. Refine the
+    // two measured sides (right, top — the other two are already pinned to the photo's own
+    // corner) against the FULL-RESOLUTION photo, using this same board-like test, so the
+    // final edge is read from real pixels instead of guessed with a fixed padding amount.
+    const rough = { right: Math.round(maxX*back), top: Math.round(minY*back) };
+    return refineBoardEdges(ctx, w, h, rough);
+  }
+
+  // Extends the rough edge outward, one real (full-resolution) pixel at a time, through
+  // whatever still looks like board — then takes the median across several sample lines so
+  // one noisy row/column can't skew the result. Starting a little inside the rough edge and
+  // walking out (rather than starting outside and walking in) means it naturally stops as
+  // soon as the board-like run ends, right at the true edge.
+  function refineBoardEdges(ctx, w, h, rough){
+    const MAX_EXT = Math.round(Math.max(w,h) * 0.03) + 10;
+    const cropX0 = 0, cropY0 = Math.max(0, rough.top - MAX_EXT - 5);
+    const cropW = Math.min(w, rough.right + MAX_EXT + 5);
+    const cropH = h - cropY0;
+    let data;
+    try { data = ctx.getImageData(cropX0, cropY0, cropW, cropH).data; }
+    catch (e) { return { x:0, y:rough.top, w:rough.right, h:h-rough.top }; }
+
+    const px = (x,y) => { const i=((y-cropY0)*cropW + (x-cropX0))*4; return [data[i],data[i+1],data[i+2]]; };
+    const lum = (x,y) => { const i=((y-cropY0)*cropW + (x-cropX0))*4; return 0.299*data[i]+0.587*data[i+1]+0.114*data[i+2]; };
+    const dist = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+
+    const seedX = Math.round(w*0.015), seedY = h-1-Math.round(h*0.015);
+    let sr=0, sg=0, sb=0, sn=0;
+    for (let dy=-1; dy<=1; dy++){
+      for (let dx=-1; dx<=1; dx++){
+        const x=seedX+dx, y=seedY+dy;
+        if (x<cropX0 || y<cropY0 || x>=cropX0+cropW || y>=cropY0+cropH) continue;
+        const p = px(x,y); sr+=p[0]; sg+=p[1]; sb+=p[2]; sn++;
+      }
+    }
+    const seed = sn ? [sr/sn, sg/sn, sb/sn] : [255,255,255];
+    const SMOOTH_THRESH = 22;
+    function boardLike(x, y){
+      if (x<cropX0+1 || y<cropY0+1 || x>=cropX0+cropW-1 || y>=cropY0+cropH-1) return false;
+      const p = px(x,y);
+      const colorOK = dist(p,seed)<70 || dist(p,[255,255,255])<80 || dist(p,[0,0,0])<70;
+      if (!colorOK) return false;
+      let mn=1e9, mx=-1e9;
+      for (let dy=-1; dy<=1; dy++){
+        for (let dx=-1; dx<=1; dx++){
+          const v = lum(x+dx, y+dy);
+          if (v<mn) mn=v; if (v>mx) mx=v;
+        }
+      }
+      return (mx-mn) <= SMOOTH_THRESH;
+    }
+    function median(arr){
+      if (!arr.length) return null;
+      const s = arr.slice().sort((a,b)=>a-b);
+      return s[Math.floor(s.length/2)];
+    }
+
+    const N = 16;
+    const rightSamples = [];
+    for (let i=0; i<N; i++){
+      const frac = 0.2 + 0.6*i/(N-1);
+      const y = Math.round(rough.top + frac*(h - rough.top));
+      if (y<=cropY0 || y>=h-1) continue;
+      let x = Math.max(cropX0+1, rough.right - 5);
+      while (x < cropX0+cropW-2 && boardLike(x,y)) x++;
+      if (x > rough.right - 5) rightSamples.push(x-1);
+    }
+    const finalRight = median(rightSamples) ?? rough.right;
+
+    const topSamples = [];
+    for (let i=0; i<N; i++){
+      const frac = 0.1 + 0.8*i/(N-1);
+      const x = Math.round(frac * Math.min(finalRight, w));
+      if (x<=cropX0 || x>=cropX0+cropW-1) continue;
+      let y = Math.min(cropY0+cropH-2, rough.top + 5);
+      while (y > cropY0+1 && boardLike(x,y)) y--;
+      if (y < rough.top + 5) topSamples.push(y+1);
+    }
+    const finalTop = median(topSamples) ?? rough.top;
+
+    return { x: 0, y: finalTop, w: finalRight + 1, h: h - finalTop };
   }
   function autoBoardBox(ctx, w, h){
     return detectBoardBox(ctx, w, h) || { x:0, y:h-h*0.45, w:w*0.45, h:h*0.45 };
