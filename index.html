@@ -285,7 +285,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
           <div class="stage-wrap" id="srcStageWrap" style="height:min(38vh,340px)"><canvas id="srcWork"></canvas></div>
         </details>
         <div class="confirm-row" style="margin-top:12px">
-          <button type="button" class="btn-secondary" id="cancelPaste">キャンセル</button>
+          <button type="button" class="btn-secondary" id="cancelPaste">自動検出の位置に戻す</button>
           <button type="button" class="btn-primary" id="commitPaste">この内容で貼り付けを確定</button>
         </div>
       </div>
@@ -1002,10 +1002,43 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   // in, so the caller scales it to match whatever resolution it's operating at.
   function floodBoard(px, lum, W, H, seedX, seedY, regionW, regionY0, rad){
     const dist = (a, b) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+    function patchRange(x, y){
+      let mn=1e9, mx=-1e9;
+      for (let dy=-1; dy<=1; dy++){
+        for (let dx=-1; dx<=1; dx++){
+          const nx=x+dx, ny=y+dy;
+          if (nx<0 || ny<0 || nx>=W || ny>=H) continue;
+          const v = lum(nx,ny);
+          if (v<mn) mn=v; if (v>mx) mx=v;
+        }
+      }
+      return mx-mn;
+    }
+    // If the seed patch itself straddles an edge (part board, part background — easy to
+    // land on by a pixel or two, since it's placed by a fixed percentage of the photo, not
+    // anything that actually looks at the frame), averaging it produces a contaminated
+    // "seed" color that isn't really the board's own color — on a photo with little else
+    // to tell board from background by (a dark, textureless night shot), that alone is
+    // enough to send the fill the wrong way. Hunt for a nearby patch that reads as uniform
+    // and use that instead.
+    let bestX = seedX, bestY = seedY;
+    if (patchRange(seedX, seedY) > 15){
+      let best = patchRange(seedX, seedY);
+      for (let r=1; r<=15 && best>15; r++){
+        for (let dy=-r; dy<=r; dy++){
+          for (let dx=-r; dx<=r; dx++){
+            const nx=seedX+dx, ny=seedY+dy;
+            if (nx<1 || ny<1 || nx>=W-1 || ny>=H-1) continue;
+            const rg = patchRange(nx, ny);
+            if (rg < best){ best = rg; bestX = nx; bestY = ny; }
+          }
+        }
+      }
+    }
     let sr=0, sg=0, sb=0, sn=0;
     for (let dy=-1; dy<=1; dy++){
       for (let dx=-1; dx<=1; dx++){
-        const x = seedX+dx, y = seedY+dy;
+        const x = bestX+dx, y = bestY+dy;
         if (x<0 || y<0 || x>=W || y>=H) continue;
         const p = px(x,y); sr+=p[0]; sg+=p[1]; sb+=p[2]; sn++;
       }
