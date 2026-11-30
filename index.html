@@ -1012,7 +1012,13 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     }
     if (!sn) return null;
     const seed = [sr/sn, sg/sn, sb/sn];
-    const colorLike = (p) => dist(p, seed) < 70 || dist(p, [255,255,255]) < 80 || dist(p, [0,0,0]) < 70;
+    // The "near black" branch exists for boards whose own frame reads as black, but in
+    // practice every template we've tested matches well enough through the seed/white
+    // checks alone — its own frame corner IS the seed. Left loose, it instead becomes the
+    // main way an underexposed night-time background (which is background, but still
+    // reads as "near black") gets mistaken for board, since on a very dark photo there's
+    // no busy texture left for the smoothness check to catch it on. Keep it tight.
+    const colorLike = (p) => dist(p, seed) < 70 || dist(p, [255,255,255]) < 80 || dist(p, [0,0,0]) < 10;
     const SMOOTH_THRESH = 22;
 
     const mask = new Uint8Array(W*H);
@@ -1410,15 +1416,18 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
   }
 
   document.getElementById('cancelPaste').addEventListener('click', () => {
-    // Reset to the auto-detected box rather than clearing it to nothing: an empty
-    // pasteRect would make the next drag on the photo silently start a brand-new
-    // box from scratch, which looked like "a second blackboard appearing".
+    // Reset BOTH boxes to their auto-detected state — the destination box on the main
+    // photo, AND the crop box on the new board photo. Resetting only the destination (as
+    // this used to do) left the crop box untouched, which is usually the one people are
+    // actually adjusting, making this button look like it did nothing.
     pasteRect = (imgW && imgH) ? autoBoardBox(baseCtx, imgW, imgH) : null;
+    if (srcW && srcH){
+      srcDraftRect = autoBoardBox(srcCtx, srcW, srcH);
+      zoomSrcTo(srcDraftRect);
+      renderSrc();
+    }
     render();
     setStatus('自動検出の位置に戻しました');
-    // The orange box this just moved lives up on the main photo, far above this button —
-    // without scrolling there, the reset is invisible and looks like nothing happened.
-    stageWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
   document.getElementById('commitPaste').addEventListener('click', () => {
     if (!pasteRect || !srcDraftRect || srcDraftRect.w < 8 || srcDraftRect.h < 8){
@@ -1426,6 +1435,9 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
       return;
     }
     setStatus('この位置で貼り替えます。書き出すまで赤い枠をドラッグ・ハンドルで自由に動かせます');
+    // People press this specifically to check the paste landed right, but the photo it
+    // shows up on is further up the page — scroll there so they actually see it.
+    stageWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 
   // ---------- edit panel ----------
