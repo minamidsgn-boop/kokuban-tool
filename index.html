@@ -1416,6 +1416,9 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     pasteRect = (imgW && imgH) ? autoBoardBox(baseCtx, imgW, imgH) : null;
     render();
     setStatus('自動検出の位置に戻しました');
+    // The orange box this just moved lives up on the main photo, far above this button —
+    // without scrolling there, the reset is invisible and looks like nothing happened.
+    stageWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
   document.getElementById('commitPaste').addEventListener('click', () => {
     if (!pasteRect || !srcDraftRect || srcDraftRect.w < 8 || srcDraftRect.h < 8){
