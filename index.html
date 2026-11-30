@@ -1112,7 +1112,7 @@ input[type=color]{ width:36px; height:36px; border:1px solid var(--border); bord
     // the board's true outer edge. Pad the two sides that were measured from the fill
     // (right and top — the other two are already pinned exactly to the photo's corner) back
     // out by a few source pixels to compensate, clamped to the search region.
-    const PAD = 3;
+    const PAD = 9;
     const paddedW = Math.min(sw, boxW + PAD);
     const paddedH = Math.min(sh, boxH + PAD);
     const back = 1/scale;
